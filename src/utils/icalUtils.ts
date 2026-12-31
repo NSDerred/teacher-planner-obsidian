@@ -1,8 +1,10 @@
 import type {
   TeacherPlannerSettings, SchoolDay, SchoolPeriod,
 } from "../types";
-import { getMondayOfWeek, getAbWeekType, schoolDayOf, localIso } from "./weekUtils";
+import { getAbWeekType, schoolDayOf } from "./weekUtils";
 import { getPeriodsForDay, timeMins } from "./scheduleUtils";
+import { exportTemplates } from "./timetableExport";
+import { getLessonNote } from "./planLinkUtils";
 import { eventPeriodIds } from "./eventUtils";
 
 /** Options for the iCal export, gathered in the Export modal. */
@@ -12,6 +14,7 @@ export interface IcalOptions {
   toDate: string;
   /** Timetabled lessons & activities placed in periods. */
   includeLessons: boolean;
+  includeLessonNotes?: boolean;
   /** One-off date events (cover, meetings, trips...). */
   includeDateEvents: boolean;
   /** Holidays and INSET periods as all-day events. */
@@ -85,29 +88,30 @@ interface VEvent {
 
 /**
  * Build the calendar's event list by resolving the planner day-by-day,
- * mirroring the week view: template by week Monday, A/B rotation,
+ * mirroring the week view: template by date, A/B rotation,
  * holiday/INSET suppression, slot exclusions, date events.
  */
 function collectEvents(s: TeacherPlannerSettings, opts: IcalOptions): VEvent[] {
   const events: VEvent[] = [];
+  const templates = exportTemplates(s);
   const schoolDays: SchoolDay[] =
     opts.days ?? s.schoolDays ?? ["monday", "tuesday", "wednesday", "thursday", "friday"];
   // Union map as fallback for date events placed outside a day's schedule
   const unionById = new Map((s.academicYear?.periods ?? []).map(p => [p.id, p]));
 
   // ── Per-day override map (holiday/INSET), matching the week view ─────────
-  const overrideByDate = new Map<string, { type: "holiday" | "inset" | "custom"; label?: string }>();
+  const blockedDates = new Set<string>();
   for (const o of s.weekOverrides ?? []) {
+    if (o.type !== "holiday" && o.type !== "inset") continue;
     const end = o.endDate ?? o.startDate;
-    for (let iso = o.startDate; iso <= end; iso = shiftIso(iso, 1)) {
-      overrideByDate.set(iso, { type: o.type, label: o.label });
-    }
+    for (let iso = o.startDate; iso <= end; iso = shiftIso(iso, 1)) blockedDates.add(iso);
   }
 
   // ── Holidays & INSET as all-day range events ──────────────────────────────
   if (opts.includeOverrides) {
     for (const o of s.weekOverrides ?? []) {
       const end = o.endDate ?? o.startDate;
+      if (o.type === "custom" && o.abWeekOverride && !o.label) continue;
       if (end < opts.fromDate || o.startDate > opts.toDate) continue;
       const label = o.label || (o.type === "inset" ? "INSET" : o.type === "holiday" ? "Holiday" : "School event");
       events.push({
@@ -148,13 +152,11 @@ function collectEvents(s: TeacherPlannerSettings, opts: IcalOptions): VEvent[] {
     const d = new Date(iso + "T12:00:00");
     const dayName = schoolDayOf(d);
     if (!schoolDays.includes(dayName)) continue;
-    if (overrideByDate.has(iso)) continue; // holiday/INSET day — nothing timetabled
+    if (blockedDates.has(iso)) continue; // holiday/INSET day — nothing timetabled
 
     const dayPeriods: SchoolPeriod[] = getPeriodsForDay(s.academicYear, dayName);
     const periodById = new Map(dayPeriods.map(p => [p.id, p]));
-    const monday = getMondayOfWeek(d);
-    const mondayKey = localIso(monday);
-    const template = s.timetableTemplates?.find(t => t.startDate <= mondayKey && t.endDate >= mondayKey);
+    const template = templates.find(t => t.startDate <= iso && t.endDate >= iso);
     const abType = s.academicYear?.abWeekEnabled
       ? getAbWeekType(d, s.academicYear, s.weekOverrides ?? [], s.schoolDays)
       : null;
@@ -171,7 +173,8 @@ function collectEvents(s: TeacherPlannerSettings, opts: IcalOptions): VEvent[] {
         if (!period) continue;
         occupiedPeriods.add(slot.periodId);
         if (!opts.includeLessons) continue;
-        const lbl = labelFor(slot.classId, slot.classroom, slot.notes);
+        const note = opts.includeLessonNotes ? getLessonNote(s, slot.id, iso) || slot.notes : slot.notes;
+        const lbl = labelFor(slot.classId, slot.classroom, note);
         events.push({
           uid: `tp-slot-${slot.id}-${iso}`,
           summary: lbl.summary,

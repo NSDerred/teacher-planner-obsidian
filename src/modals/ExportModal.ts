@@ -7,6 +7,7 @@ import {
   writeSystemFile,
   joinSystemPath,
 } from "../utils/exportDestination";
+import { timetableRows } from "../utils/timetableExport";
 import { generateIcal } from "../utils/icalUtils";
 import { isValidIsoDate, localIso } from "../utils/weekUtils";
 import type { SchoolDay } from "../types";
@@ -24,6 +25,7 @@ export class ExportModal extends Modal {
   private icalDateEvents = true;
   private icalOverrides  = true;
   private icalNonLessons = true;
+  private includeLessonNotes = false;
   private icalFrom = "";
   private icalTo   = "";
   private icalDays: SchoolDay[] | null = null;
@@ -104,6 +106,12 @@ export class ExportModal extends Modal {
       lbl.createSpan({ text: label });
     }
 
+    const noteLabel = icalSection.createEl("label", { cls: "tp-export-option" });
+    const notes = noteLabel.createEl("input", { type: "checkbox" });
+    notes.checked = this.includeLessonNotes;
+    notes.addEventListener("change", () => { this.includeLessonNotes = notes.checked; });
+    noteLabel.createSpan({ text: "Include date-specific inline lesson notes" });
+
     icalSection.createEl("p", { text: "Days to include", cls: "tp-modal-label" });
     if (!this.icalDays) {
       this.icalDays = [...(this.plugin.settings.schoolDays ?? ["monday", "tuesday", "wednesday", "thursday", "friday"])];
@@ -171,44 +179,6 @@ export class ExportModal extends Modal {
 
   // ── Data builders ──────────────────────────────────────────────────────────
 
-  private buildTimetableRows(): string[][] {
-    const { timetable, academicYear, classes, subjects, activities } = this.plugin.settings;
-    const dayOrder = ["monday","tuesday","wednesday","thursday","friday"];
-    const dayLabel: Record<string, string> = {
-      monday: "Monday", tuesday: "Tuesday", wednesday: "Wednesday",
-      thursday: "Thursday", friday: "Friday",
-    };
-    const sorted = [...timetable].sort((a, b) => {
-      const dd = dayOrder.indexOf(a.day) - dayOrder.indexOf(b.day);
-      if (dd !== 0) return dd;
-      const pa = academicYear.periods.find(p => p.id === a.periodId);
-      const pb = academicYear.periods.find(p => p.id === b.periodId);
-      return (pa?.start ?? "").localeCompare(pb?.start ?? "");
-    });
-    const rows: string[][] = [
-      ["Day","Period Name","Start","End","Class Code","Year Group","Subject","Classroom","Week Type","Notes"],
-    ];
-    for (const slot of sorted) {
-      const period = academicYear.periods.find(p => p.id === slot.periodId);
-      const cls    = classes.find(c => c.id === slot.classId);
-      const act    = (activities ?? []).find(a => a.id === slot.classId);
-      const subj   = cls ? subjects.find(s => s.id === cls.subjectId) : null;
-      rows.push([
-        dayLabel[slot.day] ?? slot.day,
-        period?.name ?? "",
-        period?.start ?? "",
-        period?.end ?? "",
-        cls?.code ?? act?.label ?? "",
-        cls?.year ?? "",
-        subj?.name ?? "",
-        slot.classroom ?? cls?.classroom ?? act?.classroom ?? "",
-        slot.weekType ?? "both",
-        slot.notes ?? "",
-      ]);
-    }
-    return rows;
-  }
-
   private buildEventsRows(): string[][] {
     const { dateEvents, academicYear, classes, subjects, activities } = this.plugin.settings;
     const sorted = [...dateEvents].sort((a, b) => a.date.localeCompare(b.date));
@@ -266,7 +236,7 @@ export class ExportModal extends Modal {
     const filenames: string[] = [];
     if (this.dataset !== "events") {
       filenames.push("timetable.csv");
-      targets.push(["timetable.csv", this.toCSV(this.buildTimetableRows())]);
+      targets.push(["timetable.csv", this.toCSV(timetableRows(this.plugin.settings))]);
     }
     if (this.dataset !== "timetable") {
       filenames.push("date-events.csv");
@@ -291,7 +261,7 @@ export class ExportModal extends Modal {
   private async exportXLSX() {
     const sheets: { name: string; rows: SheetRows }[] = [];
     if (this.dataset !== "events") {
-      sheets.push({ name: "Timetable", rows: this.buildTimetableRows() });
+      sheets.push({ name: "Timetable", rows: timetableRows(this.plugin.settings) });
     }
     if (this.dataset !== "timetable") {
       sheets.push({ name: "Date Events", rows: this.buildEventsRows() });
@@ -334,6 +304,7 @@ export class ExportModal extends Modal {
       fromDate: this.icalFrom,
       toDate: this.icalTo,
       includeLessons: this.icalLessons,
+      includeLessonNotes: this.includeLessonNotes,
       includeDateEvents: this.icalDateEvents,
       includeOverrides: this.icalOverrides,
       includeNonLessons: this.icalNonLessons,

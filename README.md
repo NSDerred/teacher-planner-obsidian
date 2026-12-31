@@ -72,6 +72,8 @@ Teaching across two schools, or want a clean record of last year? Run several pl
 
 Export your timetable and planning to Excel or CSV for sharing and reporting, or export the whole thing as an iCal file and import it into Google, Apple, or Outlook calendars. Rooms, class codes, your A and B weeks, and your one-off changes all come across exactly as they appear in the week view.
 
+CSV and Excel list recurring slots. If you use several timetable templates, each row includes the template name and its start and end dates. Calendar exports use the template in effect on each date. Enable **Include date-specific inline lesson notes** to use a lesson's own note when available. With this option off, calendar exports keep the regular slot notes. Linked lesson files are never read by the exporter.
+
 ## Getting started
 
 On first launch a short setup wizard walks you through everything: your name, the academic year, your school days, periods, block types, holidays, subjects, and classes. It comes pre-filled with sensible UK defaults, so you can be up and running in minutes, and every step can be changed later in settings.
