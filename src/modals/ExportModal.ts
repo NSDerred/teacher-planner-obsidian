@@ -7,12 +7,14 @@ import {
   writeSystemFile,
   joinSystemPath,
 } from "../utils/exportDestination";
+import { lessonMarkdown } from "../utils/lessonMarkdown";
+import { timetableRows } from "../utils/timetableExport";
 import { generateIcal } from "../utils/icalUtils";
 import { isValidIsoDate, localIso } from "../utils/weekUtils";
 import type { SchoolDay } from "../types";
 
 type ExportDataset = "timetable" | "events" | "both";
-type ExportFormat  = "csv" | "xlsx" | "ical";
+type ExportFormat  = "csv" | "xlsx" | "ical" | "markdown";
 
 export class ExportModal extends Modal {
   private plugin: TeacherPlannerPlugin;
@@ -24,9 +26,11 @@ export class ExportModal extends Modal {
   private icalDateEvents = true;
   private icalOverrides  = true;
   private icalNonLessons = true;
-  private icalFrom = "";
-  private icalTo   = "";
-  private icalDays: SchoolDay[] | null = null;
+  private classId = "";
+  private includeLessonNotes = false;
+  private fromDate = "";
+  private toDate   = "";
+  private days: SchoolDay[] | null = null;
 
   constructor(app: App, plugin: TeacherPlannerPlugin) {
     super(app);
@@ -42,7 +46,7 @@ export class ExportModal extends Modal {
 
     const form = contentEl.createDiv("tp-modal-form");
 
-    // Dataset choice (hidden for iCal, which has its own content toggles)
+    // Spreadsheet datasets
     const datasetSection = form.createDiv();
     datasetSection.createEl("p", { text: "What to export", cls: "tp-modal-label" });
     const datasetGroup = datasetSection.createDiv("tp-export-option-group");
@@ -67,6 +71,7 @@ export class ExportModal extends Modal {
       ["xlsx", "Excel (.xlsx)"],
       ["csv",  "CSV (.csv)"],
       ["ical", "Calendar (.ics)"],
+      ["markdown", "Lesson table (.md)"],
     ] as [ExportFormat, string][]) {
       const lbl = formatGroup.createEl("label", { cls: "tp-export-option" });
       const inp = lbl.createEl("input", { type: "radio" });
@@ -74,20 +79,25 @@ export class ExportModal extends Modal {
       inp.value = val;
       inp.checked = this.format === val;
       inp.addEventListener("change", () => {
-        if (inp.checked) { this.format = val; updateSections(); }
+        if (inp.checked) {
+          this.format = val;
+          this.includeLessonNotes = notes.checked = false;
+          updateSections();
+        }
       });
       lbl.createSpan({ text: label });
     }
 
-    // iCal-only options: content toggles + date range
+    // Calendar and lesson table filters
     const ay = this.plugin.settings.academicYear;
     const todayIso = localIso(new Date());
-    if (!this.icalFrom) {
-      this.icalFrom = (todayIso >= ay.startDate && todayIso <= ay.endDate) ? todayIso : ay.startDate;
+    if (!this.fromDate) {
+      this.fromDate = (todayIso >= ay.startDate && todayIso <= ay.endDate) ? todayIso : ay.startDate;
     }
-    if (!this.icalTo) this.icalTo = ay.endDate;
+    if (!this.toDate) this.toDate = ay.endDate;
 
-    const icalSection = form.createDiv("tp-export-ical-options");
+    const datedSection = form.createDiv("tp-export-ical-options");
+    const icalSection = datedSection.createDiv();
     icalSection.createEl("p", { text: "Include in calendar", cls: "tp-modal-label" });
     const toggleGroup = icalSection.createDiv("tp-export-option-group");
     const toggles: [string, () => boolean, (v: boolean) => void][] = [
@@ -104,11 +114,27 @@ export class ExportModal extends Modal {
       lbl.createSpan({ text: label });
     }
 
-    icalSection.createEl("p", { text: "Days to include", cls: "tp-modal-label" });
-    if (!this.icalDays) {
-      this.icalDays = [...(this.plugin.settings.schoolDays ?? ["monday", "tuesday", "wednesday", "thursday", "friday"])];
+    const classLabel = datedSection.createEl("label", { cls: "tp-export-option" });
+    classLabel.createSpan({ text: "Class" });
+    const select = classLabel.createEl("select");
+    select.createEl("option", { text: "All active classes", value: "" });
+    for (const cls of this.plugin.settings.classes.filter(c => !c.archived)) {
+      select.createEl("option", { text: cls.code, value: cls.id });
     }
-    const dayRow = icalSection.createDiv("tp-export-ical-days");
+    select.value = this.classId;
+    select.addEventListener("change", () => { this.classId = select.value; });
+
+    const noteLabel = datedSection.createEl("label", { cls: "tp-export-option" });
+    const notes = noteLabel.createEl("input", { type: "checkbox" });
+    notes.checked = this.includeLessonNotes;
+    notes.addEventListener("change", () => { this.includeLessonNotes = notes.checked; });
+    const noteText = noteLabel.createSpan();
+
+    datedSection.createEl("p", { text: "Days to include", cls: "tp-modal-label" });
+    if (!this.days) {
+      this.days = [...(this.plugin.settings.schoolDays ?? ["monday", "tuesday", "wednesday", "thursday", "friday"])];
+    }
+    const dayRow = datedSection.createDiv("tp-export-ical-days");
     const allDays: [SchoolDay, string][] = [
       ["monday", "Mon"], ["tuesday", "Tue"], ["wednesday", "Wed"], ["thursday", "Thu"],
       ["friday", "Fri"], ["saturday", "Sat"], ["sunday", "Sun"],
@@ -116,28 +142,34 @@ export class ExportModal extends Modal {
     for (const [day, label] of allDays) {
       const lbl = dayRow.createEl("label", { cls: "tp-export-ical-day" });
       const inp = lbl.createEl("input", { type: "checkbox" });
-      inp.checked = this.icalDays.includes(day);
+      inp.checked = this.days.includes(day);
       inp.addEventListener("change", () => {
-        if (!this.icalDays) return;
-        if (inp.checked) { if (!this.icalDays.includes(day)) this.icalDays.push(day); }
-        else this.icalDays = this.icalDays.filter(d => d !== day);
+        if (!this.days) return;
+        if (inp.checked) { if (!this.days.includes(day)) this.days.push(day); }
+        else this.days = this.days.filter(d => d !== day);
       });
       lbl.createSpan({ text: label });
     }
 
-    icalSection.createEl("p", { text: "Date range", cls: "tp-modal-label" });
-    const rangeRow = icalSection.createDiv("tp-export-ical-range");
+    datedSection.createEl("p", { text: "Date range", cls: "tp-modal-label" });
+    const rangeRow = datedSection.createDiv("tp-export-ical-range");
     const fromInput = rangeRow.createEl("input", { type: "date" });
-    fromInput.value = this.icalFrom;
-    fromInput.addEventListener("change", () => { this.icalFrom = fromInput.value; });
+    fromInput.setAttribute("aria-label", "From date");
+    fromInput.value = this.fromDate;
+    fromInput.addEventListener("change", () => { this.fromDate = fromInput.value; });
     rangeRow.createSpan({ text: " – ", cls: "tp-override-sep" });
     const toInput = rangeRow.createEl("input", { type: "date" });
-    toInput.value = this.icalTo;
-    toInput.addEventListener("change", () => { this.icalTo = toInput.value; });
+    toInput.setAttribute("aria-label", "To date");
+    toInput.value = this.toDate;
+    toInput.addEventListener("change", () => { this.toDate = toInput.value; });
 
     const updateSections = () => {
       const isIcal = this.format === "ical";
-      datasetSection.toggleClass("tp-hidden", isIcal);
+      const isTable = this.format === "markdown";
+      datasetSection.toggleClass("tp-hidden", isIcal || isTable);
+      datedSection.toggleClass("tp-hidden", !isIcal && !isTable);
+      classLabel.toggleClass("tp-hidden", !isTable);
+      noteText.textContent = isTable ? "Include inline lesson notes" : "Include date-specific inline lesson notes";
       icalSection.toggleClass("tp-hidden", !isIcal);
     };
     updateSections();
@@ -157,8 +189,13 @@ export class ExportModal extends Modal {
       exportBtn.textContent = "Exporting...";
       try {
         if (this.format === "csv") await this.exportCSV();
-        else if (this.format === "ical") { if (!(await this.exportICal())) { exportBtn.disabled = false; exportBtn.textContent = "Export"; return; } }
-        else await this.exportXLSX();
+        else if (this.format === "ical" || this.format === "markdown") {
+          if (!(await this.exportDated())) {
+            exportBtn.disabled = false;
+            exportBtn.textContent = "Export";
+            return;
+          }
+        } else await this.exportXLSX();
         this.close();
       } catch (err) {
         console.error("Export error:", err);
@@ -170,44 +207,6 @@ export class ExportModal extends Modal {
   }
 
   // ── Data builders ──────────────────────────────────────────────────────────
-
-  private buildTimetableRows(): string[][] {
-    const { timetable, academicYear, classes, subjects, activities } = this.plugin.settings;
-    const dayOrder = ["monday","tuesday","wednesday","thursday","friday"];
-    const dayLabel: Record<string, string> = {
-      monday: "Monday", tuesday: "Tuesday", wednesday: "Wednesday",
-      thursday: "Thursday", friday: "Friday",
-    };
-    const sorted = [...timetable].sort((a, b) => {
-      const dd = dayOrder.indexOf(a.day) - dayOrder.indexOf(b.day);
-      if (dd !== 0) return dd;
-      const pa = academicYear.periods.find(p => p.id === a.periodId);
-      const pb = academicYear.periods.find(p => p.id === b.periodId);
-      return (pa?.start ?? "").localeCompare(pb?.start ?? "");
-    });
-    const rows: string[][] = [
-      ["Day","Period Name","Start","End","Class Code","Year Group","Subject","Classroom","Week Type","Notes"],
-    ];
-    for (const slot of sorted) {
-      const period = academicYear.periods.find(p => p.id === slot.periodId);
-      const cls    = classes.find(c => c.id === slot.classId);
-      const act    = (activities ?? []).find(a => a.id === slot.classId);
-      const subj   = cls ? subjects.find(s => s.id === cls.subjectId) : null;
-      rows.push([
-        dayLabel[slot.day] ?? slot.day,
-        period?.name ?? "",
-        period?.start ?? "",
-        period?.end ?? "",
-        cls?.code ?? act?.label ?? "",
-        cls?.year ?? "",
-        subj?.name ?? "",
-        slot.classroom ?? cls?.classroom ?? act?.classroom ?? "",
-        slot.weekType ?? "both",
-        slot.notes ?? "",
-      ]);
-    }
-    return rows;
-  }
 
   private buildEventsRows(): string[][] {
     const { dateEvents, academicYear, classes, subjects, activities } = this.plugin.settings;
@@ -266,7 +265,7 @@ export class ExportModal extends Modal {
     const filenames: string[] = [];
     if (this.dataset !== "events") {
       filenames.push("timetable.csv");
-      targets.push(["timetable.csv", this.toCSV(this.buildTimetableRows())]);
+      targets.push(["timetable.csv", this.toCSV(timetableRows(this.plugin.settings))]);
     }
     if (this.dataset !== "timetable") {
       filenames.push("date-events.csv");
@@ -291,7 +290,7 @@ export class ExportModal extends Modal {
   private async exportXLSX() {
     const sheets: { name: string; rows: SheetRows }[] = [];
     if (this.dataset !== "events") {
-      sheets.push({ name: "Timetable", rows: this.buildTimetableRows() });
+      sheets.push({ name: "Timetable", rows: timetableRows(this.plugin.settings) });
     }
     if (this.dataset !== "timetable") {
       sheets.push({ name: "Date Events", rows: this.buildEventsRows() });
@@ -315,34 +314,51 @@ export class ExportModal extends Modal {
   }
 
   /** Returns false on validation failure (modal stays open). */
-  private async exportICal(): Promise<boolean> {
-    if (!isValidIsoDate(this.icalFrom) || !isValidIsoDate(this.icalTo)) {
+  private async exportDated(): Promise<boolean> {
+    if (!isValidIsoDate(this.fromDate) || !isValidIsoDate(this.toDate)) {
       new Notice("Please enter valid from/to dates."); return false;
     }
-    if (this.icalTo < this.icalFrom) {
+    if (this.toDate < this.fromDate) {
       new Notice("The 'to' date must not be before the 'from' date."); return false;
     }
-    if (!this.icalLessons && !this.icalDateEvents && !this.icalOverrides && !this.icalNonLessons) {
+    if (this.format === "ical" && !this.icalLessons && !this.icalDateEvents && !this.icalOverrides && !this.icalNonLessons) {
       new Notice("Select at least one thing to include."); return false;
     }
-    if (this.icalDays && this.icalDays.length === 0) {
+    if (this.days && this.days.length === 0) {
       new Notice("Select at least one day to include."); return false;
     }
 
     const s = this.plugin.settings;
-    const content = generateIcal(s, {
-      fromDate: this.icalFrom,
-      toDate: this.icalTo,
-      includeLessons: this.icalLessons,
-      includeDateEvents: this.icalDateEvents,
-      includeOverrides: this.icalOverrides,
-      includeNonLessons: this.icalNonLessons,
-      calendarName: s.academicYear.name || "Teacher Planner",
-      days: this.icalDays ?? undefined,
-    });
-
-    const safeName = (s.academicYear.name || "planner").replace(/[^a-z0-9]/gi, "-").toLowerCase();
-    const filename = `calendar-${safeName}.ics`;
+    const filters = {
+      fromDate: this.fromDate,
+      toDate: this.toDate,
+      days: this.days ?? undefined,
+      includeLessonNotes: this.includeLessonNotes,
+    };
+    let content: string;
+    let filename: string;
+    if (this.format === "markdown") {
+      const table = lessonMarkdown(s, { ...filters, classId: this.classId });
+      if (!table) {
+        new Notice("No timetabled classes match these filters.");
+        return false;
+      }
+      content = table;
+      const code = s.classes.find(c => c.id === this.classId)?.code ?? "all";
+      const safeCode = code.replace(/[^a-z0-9]/gi, "-");
+      filename = `lessons-${safeCode}-${filters.fromDate}-${filters.toDate}-${Date.now()}.md`;
+    } else {
+      content = generateIcal(s, {
+        ...filters,
+        includeLessons: this.icalLessons,
+        includeDateEvents: this.icalDateEvents,
+        includeOverrides: this.icalOverrides,
+        includeNonLessons: this.icalNonLessons,
+        calendarName: s.academicYear.name || "Teacher Planner",
+      });
+      const safeName = (s.academicYear.name || "planner").replace(/[^a-z0-9]/gi, "-").toLowerCase();
+      filename = `calendar-${safeName}.ics`;
+    }
 
     if (this.destination.mode === "system" && this.destination.systemPath) {
       const absPath = joinSystemPath(this.destination.systemPath, filename);
