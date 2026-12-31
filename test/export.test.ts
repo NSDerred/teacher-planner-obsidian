@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TeacherPlannerSettings } from "../src/types";
 import { generateIcal, type IcalOptions } from "../src/utils/icalUtils";
+import { lessonMarkdown } from "../src/utils/lessonMarkdown";
 import { timetableRows } from "../src/utils/timetableExport";
 
 const range = { fromDate: "2027-01-04", toDate: "2027-01-15" };
@@ -80,4 +81,37 @@ test("a forced A week keeps Monday; exclusions, holidays and INSET still suppres
   const result = generateIcal(s, calendar);
   assert.equal(result.match(/BEGIN:VEVENT/g)?.length, 1);
   assert.match(result, /DTSTART:20270111T/);
+});
+
+test("the Markdown table selects a date range and class, with notes off by default", () => {
+  const s = planner();
+  const week = { ...range, toDate: "2027-01-08" };
+  const table = lessonMarkdown(s, week)!;
+  assert.equal(table.trim().split("\n").length, 4);
+  assert.match(table, /2027-01-04 .*7A/);
+  assert.match(table, /2027-01-05 .*8B/);
+  assert.doesNotMatch(table, /Notes|Routine|Ink|Private|2027-01-11/);
+  const one = lessonMarkdown(s, { ...range, classId: "a", includeLessonNotes: true })!;
+  assert.ok(one.includes("Ink \\| wash workshop"));
+  assert.match(one, /2027-01-11 .*Routine/);
+  assert.doesNotMatch(one, /8B|Private/);
+  assert.equal(lessonMarkdown(s, { ...range, classId: "b", days: ["monday"] }), null);
+  s.classes[1].archived = true;
+  assert.doesNotMatch(lessonMarkdown(s, range)!, /8B/);
+});
+
+test("Markdown shares the daily schedule, exclusions and A/B weeks with calendar export", () => {
+  const s = planner();
+  s.academicYear.daySchedules = [
+    { id: "normal", name: "Normal", periods: s.academicYear.periods },
+    { id: "early", name: "Early", periods: [{ ...s.academicYear.periods[0], start: "08:30" }] },
+  ];
+  s.academicYear.dayScheduleMap = { tuesday: "early" };
+  s.slotExclusions = [{ slotId: "mo", date: range.fromDate }];
+  s.weekOverrides = [{ type: "inset", startDate: "2027-01-11" }];
+  const result = lessonMarkdown(s, { ...range, includeLessonNotes: true })!;
+  assert.equal(result.trim().split("\n").length, 3);
+  assert.match(result, /2027-01-05 .*08:30 .*8B/);
+  assert.doesNotMatch(result, /Ink|Routine/);
+  assert.equal(timetableRows(s)[2][2], "08:30");
 });

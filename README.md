@@ -74,6 +74,8 @@ Export your timetable and planning to Excel or CSV for sharing and reporting, or
 
 CSV and Excel list recurring slots. If you use several timetable templates, each row includes the template name and its start and end dates. Calendar exports use the template in effect on each date. Enable **Include date-specific inline lesson notes** to use a lesson's own note when available. With this option off, calendar exports keep the regular slot notes. Linked lesson files are never read by the exporter.
 
+For a printable week, choose **Export planner data → Lesson table (.md)**, set the dates and days, and pick a class or all active classes. The Markdown table includes scheduled classes only. Tick **Include inline lesson notes** to include the note shown in the week view, falling back to the regular slot note. Leave it off to omit the notes column. You can open the table in Obsidian or convert it with Pandoc.
+
 ## Getting started
 
 On first launch a short setup wizard walks you through everything: your name, the academic year, your school days, periods, block types, holidays, subjects, and classes. It comes pre-filled with sensible UK defaults, so you can be up and running in minutes, and every step can be changed later in settings.

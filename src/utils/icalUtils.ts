@@ -74,6 +74,7 @@ function addMinutes(hhmm: string, mins: number): string {
 
 interface VEvent {
   uid: string;
+  lesson?: { classId: string; note?: string };
   summary: string;
   description?: string;
   location?: string;
@@ -91,7 +92,7 @@ interface VEvent {
  * mirroring the week view: template by date, A/B rotation,
  * holiday/INSET suppression, slot exclusions, date events.
  */
-function collectEvents(s: TeacherPlannerSettings, opts: IcalOptions): VEvent[] {
+export function collectEvents(s: TeacherPlannerSettings, opts: Omit<IcalOptions, "calendarName">): VEvent[] {
   const events: VEvent[] = [];
   const templates = exportTemplates(s);
   const schoolDays: SchoolDay[] =
@@ -177,6 +178,7 @@ function collectEvents(s: TeacherPlannerSettings, opts: IcalOptions): VEvent[] {
         const lbl = labelFor(slot.classId, slot.classroom, note);
         events.push({
           uid: `tp-slot-${slot.id}-${iso}`,
+          lesson: { classId: slot.classId, note },
           summary: lbl.summary,
           description: lbl.description || undefined,
           location: lbl.location || undefined,
